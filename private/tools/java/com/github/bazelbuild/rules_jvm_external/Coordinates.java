@@ -80,6 +80,17 @@ public class Coordinates implements Comparable<Coordinates> {
   }
 
   public String getVersion() {
+    if (version != null && version.matches(".*-\\d{8}\\.\\d{6}-\\d+")) {
+      // Extract base version before the timestamp pattern
+      int timestampIndex = version.lastIndexOf("-", version.lastIndexOf("-") - 1);
+      if (timestampIndex > 0) {
+        return version.substring(0, timestampIndex) + "-SNAPSHOT";
+      }
+    }
+    return version;
+  }
+
+  public String getVersionRevision() {
     return version;
   }
 
@@ -133,7 +144,7 @@ public class Coordinates implements Comparable<Coordinates> {
         .append("/")
         .append(getArtifactId())
         .append("-")
-        .append(getVersion());
+        .append(getVersionRevision());
 
     String classifier = getClassifier();
 
@@ -177,7 +188,7 @@ public class Coordinates implements Comparable<Coordinates> {
     Coordinates that = (Coordinates) o;
     return getGroupId().equals(that.getGroupId())
         && getArtifactId().equals(that.getArtifactId())
-        && Objects.equals(getVersion(), that.getVersion())
+        && Objects.equals(getVersionRevision(), that.getVersionRevision())
         && Objects.equals(getClassifier(), that.getClassifier())
         && Objects.equals(getExtension(), that.getExtension());
   }
@@ -185,7 +196,7 @@ public class Coordinates implements Comparable<Coordinates> {
   @Override
   public int hashCode() {
     return Objects.hash(
-        getGroupId(), getArtifactId(), getVersion(), getClassifier(), getExtension());
+        getGroupId(), getArtifactId(), getVersionRevision(), getClassifier(), getExtension());
   }
 
   private boolean isNullOrEmpty(String value) {

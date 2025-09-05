@@ -86,7 +86,7 @@ class RemoteRepositoryFactory {
 
     RemoteRepository.Builder repo =
         new RemoteRepository.Builder(uri.toString(), "default", uri.toString());
-    repo.setSnapshotPolicy(new RepositoryPolicy(false, UPDATE_POLICY_DAILY, CHECKSUM_POLICY_WARN));
+    repo.setSnapshotPolicy(new RepositoryPolicy(true, UPDATE_POLICY_DAILY, CHECKSUM_POLICY_WARN));
     repo.setReleasePolicy(new RepositoryPolicy(true, UPDATE_POLICY_DAILY, CHECKSUM_POLICY_WARN));
 
     amendWithNetrcCredentials(uri, repo);

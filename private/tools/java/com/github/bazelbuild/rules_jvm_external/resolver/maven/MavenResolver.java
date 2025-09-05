@@ -66,6 +66,9 @@ import org.eclipse.aether.repository.RemoteRepository;
 import org.eclipse.aether.resolution.ArtifactDescriptorException;
 import org.eclipse.aether.resolution.ArtifactDescriptorRequest;
 import org.eclipse.aether.resolution.ArtifactDescriptorResult;
+import org.eclipse.aether.resolution.VersionRequest;
+import org.eclipse.aether.resolution.VersionResult;
+import org.eclipse.aether.resolution.VersionResolutionException;
 import org.eclipse.aether.spi.connector.RepositoryConnectorFactory;
 import org.eclipse.aether.spi.connector.transport.TransporterFactory;
 import org.eclipse.aether.transfer.ArtifactNotFoundException;
@@ -124,7 +127,7 @@ public class MavenResolver implements Resolver {
             coords.getArtifactId(),
             coords.getClassifier(),
             coords.getExtension(),
-            coords.getVersion());
+            coords.getVersionRevision());
 
     Set<Exclusion> excluded =
         source.getExclusions().stream().map(this::createExclusion).collect(Collectors.toSet());
@@ -308,15 +311,15 @@ public class MavenResolver implements Resolver {
 
       String existing = keyToVersion.get(key);
       if (existing == null) {
-        keyToVersion.put(key, coord.getVersion());
+        keyToVersion.put(key, coord.getVersionRevision());
         continue;
       }
 
-      ComparableVersion coordVersion = new ComparableVersion(coord.getVersion());
+      ComparableVersion coordVersion = new ComparableVersion(coord.getVersionRevision());
       ComparableVersion existingVersion = new ComparableVersion(existing);
 
       if (coordVersion.compareTo(existingVersion) > 0) {
-        keyToVersion.put(key, coord.getVersion());
+        keyToVersion.put(key, coord.getVersionRevision());
       }
     }
 
@@ -509,6 +512,62 @@ public class MavenResolver implements Resolver {
         .collect(ImmutableList.toImmutableList());
   }
 
+
+
+  /**
+   * Resolves SNAPSHOT versions in the dependency tree to their timestamped equivalents.
+   */
+  private void resolveSnapshotVersionsInTree(
+      RepositorySystem system,
+      RepositorySystemSession session,
+      Collection<RemoteRepository> repositories,
+      List<DependencyNode> nodes) {
+    for (DependencyNode node : nodes) {
+      resolveSnapshotVersionInNode(system, session, repositories, node);
+      // Recursively process children
+      if (!node.getChildren().isEmpty()) {
+        resolveSnapshotVersionsInTree(system, session, repositories, node.getChildren());
+      }
+    }
+  }
+
+  /**
+   * Resolves SNAPSHOT version in a single dependency node.
+   */
+  private void resolveSnapshotVersionInNode(
+      RepositorySystem system,
+      RepositorySystemSession session,
+      Collection<RemoteRepository> repositories,
+      DependencyNode node) {
+    Dependency dependency = node.getDependency();
+    if (dependency != null) {
+      Artifact artifact = dependency.getArtifact();
+      if (artifact.getVersion().endsWith("-SNAPSHOT")) {
+        try {
+          VersionRequest versionRequest = new VersionRequest(
+              artifact, new ArrayList<>(repositories), null);
+          VersionResult versionResult = system.resolveVersion(session, versionRequest);
+          String resolvedVersion = versionResult.getVersion();
+          if (!resolvedVersion.equals(artifact.getVersion())) {
+            Artifact resolvedArtifact = new DefaultArtifact(
+                artifact.getGroupId(),
+                artifact.getArtifactId(),
+                artifact.getClassifier(),
+                artifact.getExtension(),
+                resolvedVersion);
+            Dependency resolvedDependency = new Dependency(
+                resolvedArtifact, dependency.getScope(), dependency.getOptional(), dependency.getExclusions());
+            //node.setDependency(resolvedDependency);
+            node.setArtifact(resolvedArtifact);
+          }
+        } catch (VersionResolutionException e) {
+          listener.onEvent(new LogEvent("maven",
+              "Failed to resolve SNAPSHOT version for " + artifact + ": " + e.getMessage(), ""));
+        }
+      }
+    }
+  }
+
   private Graph<Coordinates> buildDependencyGraph(
       Map<Coordinates, Coordinates> remappings, Collection<DependencyNode> resolvedDependencies) {
     MutableGraph<Coordinates> dependencyGraph =
@@ -626,6 +685,12 @@ public class MavenResolver implements Resolver {
     // managemnent will be recorded in the node's custom data when building a dependency graph.
     configProperties.put(DependencyManagerUtils.CONFIG_PROP_VERBOSE, true);
 
+    // Disable snapshot normalization to preserve timestamped SNAPSHOT versions
+    // By default, Aether normalizes timestamped snapshots (e.g., x.x.x-20230123.112230-3)
+    // back to generic SNAPSHOT versions (e.g., x.x.x-SNAPSHOT). Setting this to false
+    // preserves the actual timestamped versions from the repository.
+    configProperties.put("aether.artifactResolver.snapshotNormalization", false);
+
     session.setConfigProperties(Map.copyOf(configProperties));
 
     session.setSystemProperties(System.getProperties());
@@ -699,7 +764,11 @@ public class MavenResolver implements Resolver {
       }
     }
 
-    return collectResult.getRoot().getChildren();
+    // Resolve SNAPSHOT versions to their timestamped equivalents in the dependency tree
+    List<DependencyNode> resolvedNodes = collectResult.getRoot().getChildren();
+    resolveSnapshotVersionsInTree(system, session, repositories, resolvedNodes);
+
+    return resolvedNodes;
   }
 
   private RemoteRepository createRemoteRepoFromLocalM2Cache(Path localCache) {

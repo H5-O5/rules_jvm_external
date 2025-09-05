@@ -215,7 +215,7 @@ public class V2LockFile {
 
           Map<String, Object> artifactValue =
               artifacts.computeIfAbsent(shortKey, k -> new TreeMap<>());
-          artifactValue.put("version", coords.getVersion());
+          artifactValue.put("version", coords.getVersionRevision());
 
           String classifier;
           if (coords.getClassifier() == null || coords.getClassifier().isEmpty()) {

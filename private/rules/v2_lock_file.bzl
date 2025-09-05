@@ -47,11 +47,39 @@ def _compute_lock_file_hash(lock_file_contents):
         to_hash.update({key: json.decode(json.encode(value))})
     return hash(repr(to_hash))
 
+def _get_normalized_version(version):
+    """Normalize snapshot versions similar to Java Coordinates.getVersion().
+
+    Converts timestamp-based snapshot versions (e.g., 1.0-20231201.123456-1)
+    to standard SNAPSHOT format (e.g., 1.0-SNAPSHOT).
+    """
+    if version and "-" in version:
+        # Check if version matches pattern: .*-\d{8}\.\d{6}-\d+
+        parts = version.split("-")
+        if len(parts) >= 3:
+            # Check if last two parts match timestamp pattern
+            timestamp_part = parts[-2]
+            build_number = parts[-1]
+            if (len(timestamp_part) == 15 and
+                timestamp_part[8:9] == "." and
+                timestamp_part[:8].isdigit() and
+                timestamp_part[9:].isdigit() and
+                build_number.isdigit()):
+                # Extract base version before the timestamp pattern
+                base_version = "-".join(parts[:-2])
+                return base_version + "-SNAPSHOT"
+    return version
+
 def _to_m2_path(unpacked):
-    path = "{group}/{artifact}/{version}/{artifact}-{version}".format(
+    # Handle snapshot versions similar to Java Coordinates.getVersionRevision()
+    # Use the original version for the path, not the normalized -SNAPSHOT version
+    version_for_path = unpacked["version"]
+
+    path = "{group}/{artifact}/{version}/{artifact}-{artifact_version}".format(
         artifact = unpacked["artifact"],
         group = unpacked["group"].replace(".", "/"),
-        version = unpacked["version"],
+        version = _get_normalized_version(unpacked["version"]),
+        artifact_version = version_for_path,
     )
 
     classifier = unpacked.get("classifier", "jar")
